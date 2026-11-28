@@ -1,0 +1,834 @@
+﻿# yt2bili 主配置
+# 改这个文件就够了；CLI 参数可临时覆盖部分字段。
+
+# ── 代理 ────────────────────────────────────────────────────────────
+# mode: managed = 由本项目拉起独立的 mihomo 实例（推荐，不干扰你的 Clash Verge）
+#       external = 复用已在运行的外部代理，只需填 host/port
+proxy:
+  mode: managed
+  host: 127.0.0.1
+  port: 7890
+  controller: "http://127.0.0.1:9099"
+  secret: "yt2bili"
+  mihomo_path: "E:\\Clash Verge\\verge-mihomo.exe"
+  workdir: "F:\\yt2bili\\proxy"
+  # 优先使用的节点名（按顺序）；留空则自动测速挑选
+  preferred_nodes: []
+  # 节点失效时是否自动重新测速换节点
+  auto_reselect: true
+  # 所有节点都连不上时，自动重新解析节点入口 IP 并热加载配置。
+  # 节点入口 IP 是会变的（服务商换入口），钉死的旧 IP 一过期，
+  # 整个代理就会变成「端口通、但什么都下不了」。2026-10-24 就是这么停摆的。
+  auto_refresh_config: true
+  # 探针视频，用来判断节点是否真能下载（19秒小视频，稳定）
+  probe_video: "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+
+# ── 下载 ────────────────────────────────────────────────────────────
+download:
+  ffmpeg_dir: "D:\\ffmpeg\\bin"
+  # 单个视频最长下载多少分钟。
+  # 卡死的节点会在 CDN 上一直挂着（2026-10-25 实测挂了 32 分钟把守护进程拖死），
+  # 超时后进程连子孙一起杀，这条视频下一轮重试。
+  timeout_minutes: 30
+  # 格式选择：优先挑 H.264(avc1) 版本 —— 体积小得多，而且视频流能直接 copy，
+  # 不用重编码。B 站本来就只收 H.264，选 VP9/AV1 等于白下载再重编一遍。
+  # 兜底顺序：avc1 → 任意视频 → 预封装
+  format: "bv*[vcodec^=avc1][height<=1080]+ba/bv*[height<=1080]+ba/b[height<=1080]/best"
+  max_height: 1080
+  # 上传前转码：B站只收 H.264 + AAC
+  transcode:
+    enabled: true
+    encoder: "h264_nvenc"     # h264_nvenc（GPU，快）| libx264（CPU，兼容性最好）
+    crf: 20                  # nvenc 用 -cq；libx264 用 -crf
+    preset: "p5"              # nvenc 用 -preset p1..p7；libx264 用 -preset veryfast..slow
+    audio_bitrate: "192k"
+    pix_fmt: "yuv420p"
+
+# ── 本地化（字幕）────────────────────────────────────────────────────
+localize:
+  # ── 字幕链路总开关（2026-11-07，用户决定）──────────────────────────
+  # false = 不转写、不翻译、不上挂字幕轨；标题汉化照常。
+  # 依据：B 站有自己的 AI 字幕（查看页点「AI 字幕/CC」就有，含翻译），
+  #   自产字幕的边际收益抵不过每天 20 条视频的几千段翻译计算。
+  # 想恢复：改回 true 即可，代码和模型全都在。
+  transcribe: false
+  engine: "transformers"        # transformers | faster-whisper
+  model: "openai/whisper-large-v3-turbo"
+  device: "cuda"                # cuda | cpu
+  compute_type: "float16"       # faster-whisper 用；transformers 用 torch dtype
+  # 源语言；null = 自动检测
+  language: "en"
+  # 本地英译中模型（Whisper 本身只能译成英文，中文必须外挂翻译模型）
+  local_model: "Helsinki-NLP/opus-mt-en-zh"
+  batch_size: 8
+  # 字幕清洗
+  subtitle_max_chars: 36        # 单条字幕最多几个字，超了按词边界切
+  subtitle_min_duration: 0.8    # 单条字幕最短显示秒数
+  subtitle_max_duration: 8.0    # 单条字幕最长显示秒数
+  subtitle_min_display: 2.5     # 短于这个秒数就尝试和下一条合并（避免 1 秒一闪）
+  # LLM 翻译/精修：填了 api_key 就自动启用，否则走本地 MarianMT
+  llm:
+    enabled: true
+    # ── 2026-11-08：切到 opencode zen（用户现有的 opencode 计划）───────
+    # 起因：MiniMax 余额用光（402），而字幕链路停掉之后 LLM 只剩「标题汉化 +
+    #   智能标签 + 简介」，一天 10 条约 20-30 次调用 —— 蹭现有计划足够。
+    # 两个必须的附加配置：
+    #   1) proxies —— opencode.ai 国内直连被 SSL 重置，必须走本项目 mihomo；
+    #   2) headers.x-opencode-session —— zen 的 /zen/go/v1 端点强制要这个头，
+    #      否则 400 MissingSessionID（值随便填，只用于路由）。
+    # 旧的 MiniMax 配置留档（余额充上之后想切回，把下面三行换回来即可）：
+    #   base_url: "https://api.minimaxi.com/v1"
+ #   api_key:  "（旧供应商的 key 留档在本地备份里，不入库）"
+    #   model:    "MiniMax-M3"
+    base_url: "https://opencode.ai/zen/go/v1"
+    api_key: "在这里填你的 LLM 平台 API Key，留空则走本地 MarianMT 兜底"
+    model: "glm-5.3-flash"
+    proxies: "http://127.0.0.1:7890"
+    headers:
+      x-opencode-session: "yt2bili-batch"
+    # translate = LLM 直接把英文译成中文（默认，质量最好）
+    # refine   = 本地 MarianMT 先译，再让 LLM 润色中文
+    mode: "translate"
+    # 每批送多少条字幕去翻译
+    # 实测：M3 关思考时批次 15 最稳（100% 条数对齐），批次 25 会漏条目
+    batch_lines: 15
+    # 单次请求超时（模型思考 + 输出，60s 会超时）
+    timeout: 300
+    # 单次请求最大 token（思考 token 也要算进去，太小会把 JSON 截断）
+    max_tokens: 12000
+    # 网络/限流错误重试次数
+    retries: 2
+
+# ── 标题汉化 / 智能简介 / 智能标签 ──────────────────────────────────────
+# 投稿前把英文标题改写成中文标题，根据中文字幕写中文简介，
+# 再按标题+字幕+频道推荐几个具体的中文标签。
+metadata:
+  enabled: true
+  title: true              # 标题汉化
+  description: true        # 智能简介（拿中文字幕当素材）
+  tags: true               # 智能标签
+  tag_count: 8             # 智能标签推荐几个
+  max_desc_chars: 500      # 简介最长字数
+  # 没配 LLM Key 时，标题退回本地 MarianMT 直译（简介/标签没法生成，留空）
+  local_fallback: true
+
+# ── 频道订阅 ────────────────────────────────────────────────────────
+# id 可以写 UC 开头的频道 ID，也可以写 @handle 或频道主页 URL
+# 下面这条是示例，改成你自己的频道后把 enabled 改成 true
+# ── 频道 RSS 订阅(与栏目/关键词源并行生效)────────────────────────
+# RSS 每个频道只回最新 ~15 条;已处理过的靠 state.db 去重。
+# max_items = 每个频道每轮最多接几条新视频(控制首日灌队列的速度)。
+#
+# 频道 RSS 本身不带时长/直播信息(那是关键词源和栏目才有的过滤),
+# 流水线会在下载前探一次元数据(~3 秒/条):超过
+# rss.max_duration_minutes 就跳过,正在直播的也跳过 ——
+# 兜住主播几小时的直播回放。每个频道可以用自己的
+# max_duration_minutes 覆盖这个全局值;0 = 关掉门禁。
+rss:
+  max_duration_minutes: 120
+  # 低于这个时长(分钟)也跳过 —— 和关键词源的 60 秒下限对齐，
+  # 把 Shorts 短视频挡在门外；0 = 不设下限
+  min_duration_minutes: 1
+
+# ⚠️ 2026-10-27 策略 A：频道 RSS 源**全部停用**（enabled: false）。
+#    原因：频道发现不写栏目、不写播放量，候选进名单只能当「盲盒」补位；
+#    而且每天进 22 条、3 天过期，长期占着候选池（实测累计 44 条，
+#    10-25 栏目上线后一条都没投出去过）。栏目源已经覆盖这些创作者的主题
+#    （高达/拼装、炉石/守望），而且带播放量和时长，排序更靠谱。
+#    以后要恢复「频道新片必收」，得先给频道候选补 section/views/duration
+#    （方案 B），否则不要直接打开。
+channels:
+  - name: "Mecha Gaikotsu"
+    id: "UCowMgqWFV83mFHLKo32_O4w"
+    enabled: false
+    max_items: 2
+  - name: "ZakuAurelius"
+    id: "UCAgGBehH9xUCSuGvbatgVzg"
+    enabled: false
+    max_items: 2
+  - name: "Gunpla Unc"
+    id: "UCiJ34elXDaEiDDEaoKuKhew"
+    enabled: false
+    max_items: 2
+  - name: "Synes Garage"
+    id: "UCWk9Ax3W1nOffAd-5YM2Hyg"
+    enabled: false
+    max_items: 2
+  - name: "Shadybunny"
+    id: "UCb1UDLJOk4n7qZa-Y0z7Yig"
+    enabled: false
+    max_items: 2
+  - name: "Flats"
+    id: "UCulXXKKrC3LjQpxGNPNMFPA"
+    enabled: false
+    max_items: 2
+    # 回放标题不一定带 LIVE 字样，但实况普遍超长，靠时长门禁兜底
+  - name: "Rarran"
+    id: "UCrWJQayN_0HTwgxsuqYMVIA"
+    enabled: false
+    max_items: 2
+  - name: "Chump"
+    id: "UCd9_Y5ftOpAuRcClVlTaNBQ"
+    enabled: false
+    max_items: 2
+  - name: "Kachulu"
+    id: "UCAzoVsggNMyLc8vhsWI8urw"
+    enabled: false
+    max_items: 2
+  - name: "SUPAH"
+    id: "UCoplJSyTWXGKgMIu0KvwhkQ"
+    enabled: false
+    max_items: 2
+  - name: "KyoStinV"
+    id: "UCWwuijyo4x78iXup5hOvkbw"
+    enabled: false
+    max_items: 2
+
+# ── 规避规则（创作者 / 特别话题）────────────────────────────────────────
+# 命中的视频在「发现阶段」就进不来；队列里早就躺着的、手动 process-url 的，
+# 也会在下载之前被拦一道。匹配一律忽略大小写，全角半角也算一样。
+filters:
+  # 语言白名单：**只搬这些语言**（英文 / 日文）。留空 = 不限制。
+  # 判据是标题：中文标题挡掉；日文靠假名识别（纯看汉字会把日文误伤）。
+  # 「其他」（纯符号、夹带一两个汉字的英文标题）一律放行，宁可多搬也不误伤。
+  # 手动贴链接进来也照这个规矩走（force 不会强过它）。
+  languages: ["en", "ja"]
+  # ── 官方频道排除（2026-10-25 加）─────────────────────────────────
+  # 用户反馈：「选取的视频里仍然有官方的内容，是 overwatch 相关的，被投诉锁定了」。
+  # 内置名单在代码里（yt2bili/official.py），按**频道 ID / @handle / 频道名**精确匹配，
+  # 零误伤；再叠一层「品牌词 + 官方标志词」和「标题是官方物料」兜底。
+  # 这个开关**不受 force 影响**（跟语言白名单一样）：官方内容是账号级风险。
+  block_official_channels: true
+  # 附加名单（可选）：频道 ID（UC 开头 24 位）、@handle，或频道名。
+  # 跟内置名单一起生效，用来挡还没收录的官方号。
+  official_channels: []
+  # 创作者黑名单：频道 ID（UC 开头 24 位）或 @handle 精确匹配；
+  # 直接写频道名字则按「名字包含」匹配
+  blocked_channels: []
+  blocked_creators: []
+  # 特别话题：标题关键字（包含即命中）
+  blocked_topics: []
+  blocked_descriptions: []
+  # 高级：正则，同时匹配标题和简介
+  blocked_patterns: []
+
+# ── 合集（投稿后自动归档）────────────────────────────────────────────
+# 投稿后按内容自动归档，规则按顺序取第一条命中的。
+#
+# ⚠️ name 必须和 B 站创作中心里的合集标题**完全一致**（只忽略大小写和首尾空格）。
+#    对不上就会走「新建合集」，而账号的新建配额早就满了（code=20082），
+#    结果就是每条视频白传一张封面再失败一次，一条也归不进去。
+#
+# 2026-10-31 23:30 实测线上 6 个合集（用户当天改过名）：
+#     战锤 9446754 · 高达与拼装模型 9446922 · 暴雪相关 9459441
+#     二次元游戏相关 9446741 · 动漫相关 9446776 · Pixiv每日榜单 9459305
+#   改名前的旧名（炉石 / 守望先锋 / 原神与二次元游戏 / 二次元动漫）已不存在，
+#   旧「热点」合集也没了 —— 关键词源的稿子只按主题归档，没命中就不进合集。
+collections:
+  enabled: true
+  # 名字对不上时**不再自动建**：配额已满建不出来，还会白传封面；
+  # 自动建也容易建出「炉石」「炉石传说」这种重复合集。要开先确认配额。
+  auto_create: false
+  match_desc: false        # 是否也用简介参与匹配
+  rules:
+    # 战锤与微缩模型（栏目 5 条/天）
+    - name: "战锤"
+      sections: ["战锤与微缩模型"]      # 栏目直通，不看标题
+      match: ["战锤", "warhammer", "40k", "age of sigmar", "微缩模型", "miniature"]
+    # 高达与拼装模型（栏目 5 条/天）
+    - name: "高达与拼装模型"
+      sections: ["高达与拼装模型"]
+      match: ["高达", "gundam", "gunpla", "ガンダム", "ガンプラ", "拼装", "手办",
+              "模型制作", "模型评测", "プラモデル", "プラモ"]
+    # 暴雪相关 = 炉石 + 守望先锋（原两个合集已合并，栏目 5 条/天）
+    - name: "暴雪相关"
+      sections: ["暴雪的炉石和OW"]
+      match: ["炉石", "hearthstone", "卡牌", "天梯", "随从",
+              "守望先锋", "overwatch", "风暴英雄", "暴雪", "blizzard",
+              "魔兽", "warcraft", "暗黑", "diablo", "星际争霸", "starcraft"]
+    # 二次元游戏相关 = 原神/崩坏/星铁/方舟/绝区零…
+    # （原「原神与二次元游戏」+「星穹铁道」两个合集已合并，栏目 10 条/天）
+    - name: "二次元游戏相关"
+      sections: ["二次元游戏"]
+      match: ["原神", "genshin", "崩坏", "honkai", "星穹铁道", "star rail", "星铁",
+              "崩铁", "明日方舟", "arknights", "碧蓝航线", "azur lane", "少女前线",
+              "绝区零", "鸣潮", "wuthering", "蔚蓝档案", "blue archive", "fate"]
+    # 动漫相关（栏目 5 条/天）
+    - name: "动漫相关"
+      sections: ["二次元动漫"]
+      match: ["anime", "manga", "动漫", "番剧", "动画", "新番", "漫画"]
+
+# ── 每日名单（2026-10-27 加）────────────────────────────────────────
+# 每天 04:00 把当天的 plan.size 条一次性定下来，之后只投这份名单：
+#   · 名单按「栏目配额优先，缺额从别的栏目补满」生成
+#   · 名单里投不出去的（失败 / 被过滤 / 当天没轮到）当场作废，
+#     **不结转到第二天**；第二天 04:00 从候选池重新排
+#   · 名单投完 → 补一次发现给次日备货 → 守护进程退出释放显存
+# 名单文件：logs/daily_plan.json（可直接打开看今天投哪些、投了没）
+plan:
+  enabled: true
+  hour: 4
+  # 名单条数（0 = 用 upload.auto_daily_limit）
+  # 2026-10-30：分区调整后各档配额合计 10+5+5+5+5 = 30，名单总数跟着改成 30。
+  #   历史：10-28 从 45 降到 35（B 站连续两天 137022 风控）。
+  #   改这个值只影响「每天排多少条」，不动已经生成好的名单。
+  # 2026-11-01：连续撞 137022、账号被处罚，用户要求**临时降到 20 条/天**
+  #   （二次元游戏 10 + 高达 5 + 二次元动漫 5；战锤和暴雪两档已 enabled: false）。
+  #   ⚠ 用户明确说「在我回到 30 之前都维持 20」，别自行调回去。
+  # 2026-11-08：用户要求降到 **10 条/天**（二次元游戏 5 + 二次元动漫 5；
+  #   高达档也 enabled: false）。
+  #   原因：机场流量一天 10 GB 不够用，日均 500 MB/条 × 20 条 ≈ 9.7 GB。
+  #   降到 10 条 ≈ 5 GB/天，格式不用改（1080p H.264 保持原样）。
+  size: 10
+
+# ── 投稿 ────────────────────────────────────────────────────────────
+upload:
+  enabled: true
+  credential_file: "F:\\yt2bili\\credentials.json"
+  # pixiv 榜单投到另一个号（阿纳海姆医疗器械 mid=516026012）：
+  #   凭据、账本(published_pixiv.jsonl)、频控冷却(rate_limit_pixiv.penalty) 全部分开
+  credential_file_pixiv: "F:\\yt2bili\\credentials_pixiv.json"
+  # 分区 tid（数字）。用 `yt2bili tids` 可以列出全部分区
+  tid: 21
+  # 1 = 自制，2 = 转载（转载需要在 source 填来源）
+  # 2026-10-27 曾改成 1（自制）；2026-10-28 连续两次 137022，用户判断
+  # 可能和「搬运内容标原创」有关，改回 2（转载）先观察一天。
+  # ⚠️ 137022 是投稿频控错误，不是版权/审核错误 —— 改转载未必能解决，
+  #    但转载 + 来源更符合实际，审核风险也更低。
+  copyright: 2
+  # 转载来源（B 站会在稿件页显示）
+  source: "转载自 YouTube"
+  # 标签（英文逗号分隔会自动转成半角）
+  # 标转载后「搬运」标签和内容一致，但仍然不加 —— 标签对推荐影响不大，
+  # 少一个可能被审核盯上的词。
+  tags: ["科技", "科普"]
+  # 智能标签：按中文标题/字幕/频道自动推荐，和上面的固定标签合并
+  smart_tag_keep_static: true    # true = 固定标签 + 智能标签；false = 只用智能标签
+  # 标题模板，可用变量：{title} {title_orig} {channel} {duration}
+  # {title} 是汉化后的中文标题（没生成就退回原标题）
+  title_template: "{title}"
+  # 简介模板，可用变量：{title} {title_orig} {summary} {channel} {url} {desc} {duration}
+  # {summary} 是智能生成的中文简介（没有就留空）
+  # ⚠️ {url} 放在靠前位置：B 站会把简介截断到 255 字符，
+  #    源链接被切掉的话就查不到「同源稿件」，会重复投稿
+  desc_template: "{title}\n\n{url}\n\n{summary}\n\n{channel}\n\n{desc}"
+  # 字幕轨语言代码（B站实测可用值：zh 简体 / zh-Hant 繁体 / en 英语；
+  # 注意 zh-Hans 是非法值，会报 79011「不合法的语言」）
+  subtitle_lan: "zh"
+  # 是否给字幕署名
+  subtitle_sign: false
+  # 封面：从视频第 N 秒抽帧（0 = 自动取较清晰的一帧）
+  cover_from_second: 3
+  # 封面裁剪为竖版 16:10
+  cover_ratio: "16:10"
+  # 关闭评论 / 弹幕
+  up_close_danmaku: false
+  up_close_reply: false
+  # 投稿同时发布的动态文案（留空则不发动态）
+  dynamic: ""
+  # 禁止他人转载（仅对「自制」有效）
+  no_reprint: 0
+  # 开启充电面板
+  open_elec: 0
+  # 上传失败重试次数（分片失败时服务端不会生成稿件，所以整体重试是安全的）
+  upload_retries: 3
+  # ── 限频与择时 ──────────────────────────────────────────────
+  # 这几道闸任意一条不满足，这轮就不投（队列原地留着，下轮再试）。
+  #
+  # ⚠️ 限流阈值是**实测**出来的，不是猜的（2026-10-22/23 的日志倒推）：
+  #   · 10-22 单日投了 34 条 —— 没事
+  #   · 10-23 06:27 投出滚动窗口里的第 59 条 —— 成功
+  #   · 06:28 起每一次尝试都是窗口里的第 60 条 —— 全被拒（50+ 次无一例外）
+  # 自然日模型解释不了（10-23 才投 25 条就被拒），
+  # 滚动 1 小时 / 1 分钟也解释不了（成功过 15 条/小时、5 条/分钟）。
+  # 所以真正的限制是「**滚动 24 小时内 59 条**」——第 59 条成功，第 60 条全被拒。
+  #
+  # 滚动 24 小时最多投几条（0 = 不限）。
+  # B 站可用额度是 **59** 条（第 60 条起被拒），这里取 **55**：
+  # 这是**总量闸门**（自动 + 人工一起算），留 4 条余量。
+  # 余量是留给「本地计数偏少」的：投稿成功但进程被杀 → manifest 没写上，
+  # 本地以为还有额度、B 站那边已经计进去了。实测两边就差过 5 条。
+  # ⚠ 别贴着 59 走：撞墙代价是**第一次就等 30 分钟，连续撞最多等 8 小时**
+  #   （实测 B 站频控 2 小时 11 分钟都没解除）。
+  #
+  # ⚠ 2026-10-26 用户定的：栏目配额不卡死（各栏目 daily_limit=0），
+  #    谁有好货谁先投。
+  # ⚠ 2026-11-01 实测修正：07:56 时滚动 24 小时内已有 **51 条**（含 pixiv 的
+  #    5 条 B 站投稿），下一条（第 52 条）就被 137022 拒了。
+  #    也就是说「59 条可用」这个旧结论现在不成立，实际 ~51 就到顶。
+  #    取 48，留 3 条余量。
+  rolling_24h_limit: 48
+  # 自然日上限（0 = 不限）。滚动窗口已经管住总量了，这个不用开。
+  daily_limit: 0
+  # 自动投递的**每日额度**（2026-10-26 加）：
+  # 自动每天最多投这么多条，剩下的滚动窗口额度**留给人工手动**
+  # （贴链接 / 补档 / --force 那些）。
+  # 不分开的话，自动会把额度吃光，人工想用时就没得用了。
+  # 人工可用 = 55 - 45 = 10 条。
+  auto_daily_limit: 45
+  # 两次投稿至少隔多少分钟（0 = 不限）
+  # 实测成功过 15 条/小时、5 条/分钟，但 2026-10-28 连续撞 137022 之后
+  # 放宽到 6 分钟（=10 条/小时），给账号留恢复余量；稳定后再调回 4。
+  # 2026-11-01：今天 3.5 小时连投 18 条（~11 分钟一条）仍然在 07:56 撞墙，
+  # 再放宽到 8 分钟（=7.5 条/小时），把节奏压下来。
+  # 2026-11-01 下午：8 → 10 分钟。
+  # 2026-11-02 凌晨：10 → **30 分钟**。用户觉得一天 20 条还是太密集，
+  #   改成每半小时投一条（=2 条/小时），频控压力降到原来的三分之一。
+  min_interval_minutes: 30
+
+  # ── 定时发布（B 站 dtime，2026-11-01 加）────────────────────────
+  # 稿件处理完不立刻上线，而是排到固定档位再放（更像真人更新）。
+  # ⚠ 这不影响 137022：频控按**投稿**算，投稿节奏仍由 min_interval_minutes 管。
+  # ⚠ B 站要求定时发布至少提前 2 小时；处理慢的时候档位会自动顺延（间隔不变）。
+  #
+  # 2026-11-01 晚：pixiv 已经改投**另一个账号**（凭据、账本、频控冷却全分开），
+  #   本账号不再和它抢额度，所以「投稿窗口让路」和「上线基准推迟到 14:00」
+  #   这两项都撤回，恢复成最初的样子：07:30 起、每 30 分钟一条。
+  #   20 条 × 30 分钟 = 07:30 ~ 17:00。
+  schedule_publish: true
+  publish_start: "07:30"
+  publish_gap_minutes: 30
+  publish_min_lead_minutes: 120
+  # 只在这些时段投稿，比如 "09:00-23:00"；多段用逗号隔；留空 = 不限
+  # 2026-11-01 晚恢复为空：pixiv 换号后没有时段冲突了。
+  # 2026-11-02 凌晨：改成「从 05:00 开始投」。
+  # 2026-11-02 下午：用户要求**从 11:00 开始投**（比今天 13:14 的首条成功投稿早两小时），
+  #   20 条 × 30 分钟 = 11:00 ~ 20:30 投完；上线由 +2 小时最小提前量顺延，
+  #   实际档位落在 13:00 ~ 22:30。
+  #   04:00~11:00 这段只处理不投稿（process_queue 的解耦），GPU 上午就干完。
+  publish_hours: "05:00-23:00"
+  # 等「可以投稿」的时段最多等多久（分钟），超了就先跳过这条、下一轮再来
+  max_wait_minutes: 30
+  # 无人值守时登录失效怎么办：
+  #   false = 直接失败并通知（推荐，守护进程不该阻塞着等你扫码）
+  #   true  = 弹二维码阻塞等待（交互式用）
+  auto_qr_login: false
+
+# ── 重试 ────────────────────────────────────────────────────────────
+retry:
+  # 之前失败的视频，下次 run 时自动重试
+  retry_failed: true
+  # 最多重试几次，超过就放弃（避免死循环反复投稿）
+  max_attempts: 3
+
+# ── 通知 ────────────────────────────────────────────────────────────
+# 投稿结果推给外部。无人值守时不用守着屏幕也知道每条投没投上。
+notify:
+  enabled: false
+  # Webhook 地址。企业微信 / 钉钉直接把群机器人地址贴进来
+  webhook: ""
+  # 报文格式：wecom 企业微信 / dingtalk 钉钉 / telegram / raw 通用 JSON
+  preset: "raw"
+  # Telegram 用：发到哪个 chat
+  telegram_chat_id: ""
+  # 关心哪些事件：
+  #   publish_ok   投稿成功
+  #   publish_fail 投稿失败
+  #   skip         被规避规则跳过 / 已投过跳过
+  #   login_fail   登录失效
+  #   rate_limit   因为限频/时段没投
+  #   proxy_fail   代理不可用（节点全挂，自动修复也没救回来）
+  events: ["publish_ok", "publish_fail", "skip", "login_fail", "proxy_fail"]
+  # 单次请求超时秒数
+  timeout: 10
+
+# ── 清理 ────────────────────────────────────────────────────────────
+cleanup:
+  enabled: true
+  delete_video: true          # 投稿成功后删除视频文件
+  delete_audio: true          # 删除抽出的音频
+  delete_subtitle: true       # 删除字幕文件
+  delete_cover: true          # 删除封面
+  delete_workdir: true        # 删除整个条目工作目录
+  # 保留一份投稿记录（含 bvid/标题/源链接），便于回溯
+  keep_manifest: true
+  manifest: "F:\\yt2bili\\published.jsonl"
+  # 人读的投递日志写在 manifest 同级的 logs\ 下：
+  #   F:\yt2bili\logs\delivery.log
+  # （栏目 / 原标题 / 译标题 / 频道 / 播放量 / 原链接 / B站链接）
+
+# ── 栏目（按主题分栏投递，各有独立配额）────────────────────────────
+#  每个栏目：
+#    · 自己的查询词（在油管上搜，不看个人浏览记录）
+#    · 按播放量排序取最热的（"热度最高"）
+#    · 自己的每日条数上限
+#    · 可以排除该主题的**官方频道**（游戏 PV、官方公告那些不要）
+#
+#  栏目配额是**分配额度**，真正的硬上限还是 upload.rolling_24h_limit
+#  （B 站滚动 24 小时可用 59 条，见上面的实测记录）。
+sections:
+  enabled: true
+  # 每轮每个栏目最多入队几条（候选会先按播放量排序）
+  per_round: 5
+  # 一个栏目最少隔多久搜一次（分钟）。
+  discovery_interval_minutes: 30
+  # 一轮查几个查询词，剩下的用游标轮着来（每个词都会轮到）
+  # 2026-10-30 从 2 提到 4：只查 2 个词时，游标很容易正好落在一对
+  # 中文查询词上，整轮 0 命中；4 个词能横跨更多查询词。
+  queries_per_pass: 4
+  # 每个栏目队列里最多留几条候选
+  # 2026-10-27 从 8 调到 12；2026-10-30 分区合并成 5 档（单档最大 10 条/天）
+  # 后，12 条足够覆盖「当日 + 次日补货」，不再放大。
+  # 2026-11-01 从 12 调到 16：二次元游戏一档要吃 10 条/天，池子上限 12
+  #   意味着盘中最多只剩 2 条给第二天，实测次日「候选不够」就是它。
+  #   ⚠️ 5 档 × 16 = 80，必须 ≤ daemon.max_pending（已同步调到 110），
+  #   否则池子一满就不再发现。
+  backlog_per_section: 16
+  # 候选超过几天就作废
+  candidate_max_age_days: 3
+  # 名单缺额是否从别的栏目借名额。
+  # 2026-10-30：分区定成 10/5/5/5/5 后设为 false —— 各档就是硬上限，
+  # 某档候选不够就当天少排几条，不会拿战锤/OW 的余量去填二次元游戏的坑。
+  # 想回到「总是凑满 plan.size」的老行为，把它改成 true 即可。
+  fill_gap: false
+  rules:
+    # ── 战锤与微缩模型（Warhammer）5 条/天 ──────────────────────
+    - name: 战锤与微缩模型
+      enabled: false          # 2026-11-01 用户要求：临时降到 20 条/天，这一档暂停
+      daily_limit: 5
+      window: week
+      queries:
+        - warhammer 40k
+        - warhammer community
+        - age of sigmar
+        - warhammer painting
+        - warhammer battle
+      min_views: 3000
+      max_age_days: 7
+      recent_hours: 24
+      min_duration: 120
+      max_duration: 5400
+      skip_keywords: []
+      exclude_channels:
+        - Warhammer Community
+        - Warhammer
+        - Games Workshop
+    # ── 高达与拼装模型（Gundam / Gunpla）5 条/天 ────────────────
+    - name: 高达与拼装模型
+      # 2026-11-08 用户要求：总量降到 10 条/天（5 动漫 + 5 游戏），
+      # 这一档暂停。想恢复把 enabled 删掉/改 true，并把 daily_limit 和
+      # plan.size 一起加回去。
+      enabled: false
+      daily_limit: 5
+      window: year
+      # 2026-10-30：中文查询词（高达/万代/拼装模型）在 YouTube 上返回的
+      # 全是中文标题，被「只搬英文、日文」的规则整轮过滤掉，等于空转。
+      # 换成日文词（日文标题是允许的），并按「英/日」交错排列，
+      # 保证游标每一轮都至少带一个英文词。
+      queries:
+        - gunpla
+        - ガンプラ
+        - gundam
+        - ガンダム
+        - model kit review
+        - プラモデル
+      min_views: 3000
+      max_age_days: 90
+      recent_hours: 24
+      min_duration: 120
+      max_duration: 7200
+      skip_keywords: []
+      exclude_channels:
+        - Gundam Channel
+        - Gundam
+        - 高达
+        - BANDAI NAMCO
+        - Bandai Namco
+        - 万代
+        - SUNRISE
+        - 创通
+    # ── 二次元游戏（原神 / 星铁 / 明日方舟 等）10 条/天 ──────────
+    # 2026-10-30 分区调整：原「原神与二次元游戏」+「星穹铁道测试服」
+    # 合并成这一档，配额 5+5=10。星铁那档原本是 week / 14 天 / 2000 播放，
+    # 合并后统一按 month / 30 天 / 2500 播放 —— 既保留前瞻内容的时效，
+    # 又不会把低播的 leak 视频全放进来。
+    - name: 二次元游戏
+      # 2026-11-08 用户要求：总量降到 10 条/天，这一档 10 -> 5。
+      daily_limit: 5
+      # 本栏目每轮最多入队几条（不写就用全局 sections.per_round）
+      # 2026-11-08：daily_limit 降到 5 后，per_round 也收回 5（原来 10 是
+      # 为了喂 10 条/天；现在多抓只会白占候选池）。
+      per_round: 5
+      window: month
+      queries:
+        # 2026-11-01 用户要的：「精彩/搞笑操作集锦、单独片段」也算这个栏目的内容。
+        # 这类片子短（30 秒~3 分钟），所以 min_duration 从 120 降到 30。
+        # ⚠ 集锦词放最前面：每轮只查前 4 个词（游标往后轮转），放后面要等好几轮。
+        - genshin funny moments
+        - genshin highlights
+        - honkai star rail funny
+        - zenless zone zero highlights
+        - wuthering waves highlights
+        - genshin impact
+        - 原神
+        - honkai impact 3rd
+        - arknights
+        - 明日方舟
+        - azur lane
+        - 碧蓝航线
+        - girls frontline
+        - honkai star rail
+        - honkai star rail beta
+        - star rail beta test
+        - honkai star rail leak
+        - star rail upcoming
+        - honkai star rail preview
+        - スターレイル
+      min_views: 2500
+      max_age_days: 30
+      recent_hours: 24
+      min_duration: 30
+      max_duration: 3600
+      skip_keywords: []
+      exclude_channels:
+        - Genshin Impact
+        - Genshin
+        - 原神
+        - miHoYo
+        - 米哈游
+        - Hoyoverse
+        - Honkai
+        - 崩坏
+        - Honkai Star Rail
+        - Arknights
+        - 明日方舟
+        - Girls' Frontline
+        - 少女前线
+        - Azur Lane
+        - 碧蓝航线
+    # ── 二次元动漫 5 条/天 ──────────────────────────────────────
+    - name: 二次元动漫
+      daily_limit: 5
+      window: month
+      # 2026-10-30：原来那组词太窄（recap / manga review / recommendation /
+      # discussion），每轮合计只命中 2 条，5 条的配额从来填不满。
+      # 换成搜索量更大的常见词。
+      # 2026-11-01 用户要再加「混剪 / 片段精选」：AMV、MAD、名场面合集这些，
+      # 时长普遍 30 秒~5 分钟，所以 min_duration 从 120 降到 30。
+      # ⚠ 顺序有讲究：`queries_per_pass` 每轮只查前 4 个（游标往后轮转），
+      #   新加的混剪词必须放在**最前面**，否则要等两三天才轮到（实测 11-01 就是这样）。
+      queries:
+        - anime edit
+        - amv
+        - anime moments
+        - best anime fights
+        - anime compilation
+        - アニメ 編集
+        - mad アニメ
+        - anime review
+        - anime explained
+        - anime news
+        - manga review
+        - manga haul
+        - anime recommendation
+        - anime discussion
+        - anime opening
+      min_views: 3000
+      max_age_days: 30
+      recent_hours: 24
+      min_duration: 30
+      max_duration: 5400
+      skip_keywords: []
+      exclude_channels: []
+    # ── 暴雪的炉石和 OW（Hearthstone / Overwatch）5 条/天 ────────
+    - name: 暴雪的炉石和OW
+      enabled: false          # 2026-11-01 用户要求：临时降到 20 条/天，这一档暂停
+      daily_limit: 5
+      window: month
+      # 同上：炉石传说/酒馆战棋/守望先锋 三个中文词 100% 空转
+      # （实测「酒馆战棋」40 条全是中文标题），换成日文 + 英文。
+      #
+      # 2026-11-01 用户反馈：OW 这边全是官方「动画短片」「短篇动画」和版本变更科普，
+      #   要的是**玩家精彩/搞笑操作集锦、单独片段**，所以：
+      #   · 把泛词 overwatch / overwatch 2 换成 highlights / funny moments /
+      #     clips / montage / best plays 这类集锦词（泛词搜出来全是官方短片）；
+      #   · 官方短片用 skip_keywords 直接挡掉（它们播放量高，不挡会挤掉集锦）；
+      #   · min_duration 120 → 30：单独片段常常只有 30 秒~2 分钟。
+      queries:
+        # 2026-11-01：OW 的集锦词提到最前面 —— 每轮只查前 4 个词，
+        # 放后面要等好几轮才轮到（实测 11-01 就是这样，全天没搜到 clips）。
+        - overwatch highlights
+        - overwatch funny moments
+        - overwatch clips
+        - overwatch montage
+        - hearthstone
+        - ハースストーン
+        - hearthstone battlegrounds
+        - hearthstone gameplay
+        - overwatch 2 clips
+        - overwatch best plays
+        - オーバーウォッチ 神プレイ
+      min_views: 3000
+      max_age_days: 60
+      recent_hours: 24
+      min_duration: 30
+      max_duration: 3600
+      skip_keywords: ["动画短片", "短篇动画", "animated short", "cinematic", "developer update"]
+      exclude_channels:
+        - Hearthstone
+        - HearthstoneOfficial
+        - 炉石
+        - 炉石传说
+        - Overwatch
+        - OverwatchOfficial
+        - 守望先锋
+        - Blizzard
+        - 暴雪
+# ── 旧「热点」关键词源（已停用，2026-10-31 确认）──────────────────
+# ⚠️ 这一段**现在根本不会被调用**：只要 sections.enabled=true 且有栏目规则，
+#    discover() 走完栏目分支就直接 return 了（daemon.py:411 / pipeline.py:350），
+#    关键词源是「没有栏目时才用的老路径」。日志里最后一次「关键词源发现」
+#    停在 10-24，10-25 栏目上线后就再没跑过。
+#
+# 为什么干脆标成 false：
+#   · 热点栏目已经从 sections 里去掉（现在只有 5 档配额），没有配额就选不进名单，
+#     plan.select_items 会跳过「无栏目」的候选 —— 抓了也是白抓，还占队列；
+#   · 万一哪天把 sections.enabled 关掉，这些 enabled: true 的老源会突然复活，
+#     往队列里灌一批永远投不出去的无栏目候选（队列上限 80）。
+# 要恢复「热点」，正确做法是加一档 sections 规则（带配额），而不是打开这里。
+sources:
+  keywords:
+    - query: "AI tools"
+      enabled: false
+      limit: 2               # 每个关键词每轮取几条
+      # 热点语义：服务端按上传时间排（新的优先），客户端再按播放量筛
+      # sort: date  时最终结果仍按播放量降序
+      sort: "date"
+      candidate_pool: 40    # 候选池：先抓一大批再按条件筛
+      window: "month"
+      min_views: 20000       # 低于这个播放量不要（0 = 不限）
+      min_duration: 60       # 短视频不要（秒，0 = 不限）
+      max_duration: 7200
+      max_age_days: 60       # 只要最近多少天内的（0 = 不限）
+      skip_keywords: []      # 标题命中就跳过
+    - query: "科技评测"
+      enabled: false
+      limit: 2
+      sort: "date"
+      candidate_pool: 40
+      window: "month"
+      min_views: 10000
+      min_duration: 120
+      max_duration: 3600
+      max_age_days: 60
+      skip_keywords: []
+    - query: "hearthstone"
+      enabled: false
+      limit: 1
+      sort: "date"
+      candidate_pool: 40
+      window: "month"
+      min_views: 5000
+      min_duration: 120
+      max_duration: 3600
+      max_age_days: 60
+      skip_keywords: []
+    - query: "gunpla"
+      enabled: false
+      limit: 1
+      sort: "date"
+      candidate_pool: 40
+      window: "month"
+      min_views: 5000
+      min_duration: 120
+      max_duration: 3600
+      max_age_days: 60
+      skip_keywords: []
+    - query: "minecraft"
+      enabled: false
+      limit: 1
+      sort: "date"
+      candidate_pool: 40
+      window: "month"
+      min_views: 10000
+      min_duration: 120
+      max_duration: 3600
+      max_age_days: 30
+      skip_keywords: []
+    - query: "warhammer 40k"
+      enabled: false
+      limit: 1
+      sort: "date"
+      candidate_pool: 40
+      window: "month"
+      min_views: 5000
+      min_duration: 120
+      max_duration: 3600
+      max_age_days: 60
+      skip_keywords: []
+
+# ── 守护进程 ──────────────────────────────────────────────────────────
+daemon:
+  # 超过多少天没动过的工作目录会被清掉（防磁盘被吃光）
+  stale_workdir_days: 3
+  # 每轮间隔分钟数（Web 控制台的「启动」按钮用的就是这个）
+  interval: 5
+  # 并行处理几个视频：共享一份 Whisper 模型，转写串行、其余并行
+  workers: 2
+  # 队列里待处理的超过这个数就暂停发现（0 = 自动 = workers*4）。
+  # ⚠️ 2026-10-27 从 40 调到 60、又调到 80：每天 04:00 的名单要 45 条，
+  #    而且名单外的候选要留给第二天。池子必须明显大于 45，否则 04:00
+  #    一开盘就「队列已满、不再发现」，当天的名单只能吃旧库存。
+  # 2026-11-01 调到 110：sections.backlog_per_section 提到 16 之后，
+  #    5 档 × 16 = 80 条候选是常态，80 的队列上限会把发现卡死。
+  max_pending: 110
+  # 每轮最多处理几条（0 = 不限）。
+  # 7 个栏目轮流取，设 7 表示一轮每个栏目各处理一条。
+  limit: 7
+  # 自动额度投满后是否直接退出守护进程（0/false = 挂着待机，true = 退出释放 GPU）。
+  # 2026-10-27 加：一天投满 45 条后，主进程虽然不再投稿，但 CUDA 上下文
+  #   仍占着 ~4GB 显存；这台机器上还有 x2red 抢同一张 3060，
+  #   投满就退出把显存让出来更划算。看门狗不会重启它（看门狗只保 Web UI），
+  #   定时任务 yt2bili-restart 每天 03:55 会拉新一轮。
+  quit_on_daily_full: true
+  # 连续运行多少小时后自动退出（0 = 不限）
+  # ⚠ 2026-10-25 改：原来写的是 2.75，那是「凌晨 4 点启动并监测」那次
+  #   临时设的上限，一直没改回来 —— 结果守护进程每 2.75 小时自己退出一次，
+  #   靠看门狗 5 分钟后再拉起来，每次重启都要重跑体检 + 重新把 Whisper
+  #   载入显存 + 跑一遍中断恢复。无人值守就该一直挂着。
+  max_hours: 0
+  # 运作时段：**整个流水线**只在这些时段工作（空 = 全天）。
+  # 格式和「投稿时段」一样："03:00-06:00"，多段用逗号隔，支持跨零点（23:00-02:00）。
+  #
+  # 不在时段内 → 整轮直接跳过：不发现、不下载、不转码、不投稿，队列原地不动。
+  # 跟 upload.publish_hours 的区别：那个只挡「投稿」这一步，这个挡整条流水线。
+  #
+  # ⚠️ 只开 3 小时的话，滚动 24 小时最多也就投到 ~45 条
+  #    （4 条栏目配额 × 15 = 60 条 > B 站滚动 24 小时 60 条的硬上限，
+  #      而 3 小时按 15 条/小时的上限也才 45 条）。
+  #
+  # 2026-10-26 用户定的：**凌晨 4 点开始，一直投到都投完**，不设 12 点截止。
+  #
+  # "都投完" = 当天的量投满了（upload.rolling_24h_limit = 45）或者队列空了。
+  # 写 04:00-24:00 表示「4 点开干，干到当天结束」，00:00-04:00 休息
+  # （B 站的滚动窗口那会儿还压着昨天的稿，投了也会被拒）。
+  #
+  # 旧的待处理视频也会投 —— 配合下面 candidate_max_age_days 放宽到 3 天，
+  # 积压的候选不会被直接丢掉，而是排队等投。
+  #
+  # ⚠ 2026-11-01 晚：pixiv 改投另一个账号后，本项目的投稿不再有时段冲突，
+  #   恢复 04:00-24:00「4 点开干，干到当天结束」。
+  #   process_queue 里的「窗口没开就先处理、只挡上传」解耦仍然保留着 ——
+  #   以后要再让路（把 upload.publish_hours 收窄）时它会自动生效。
+  active_hours: "04:00-24:00"
+
+# ── pixiv 投稿额度 ──────────────────────────────────────────────────
+# 2026-11-01 晚：pixiv 已经改投**另一个 B 站账号**（阿纳海姆医疗器械），
+# 凭据 credentials_pixiv.json、账本 published_pixiv.jsonl、频控冷却
+# rate_limit_pixiv.penalty 全部独立，所以下面这条只是给 pixiv 自己的
+# 每日条数上限（它那本账里数 video_id 以 pixiv- 开头的记录）。
+# 对本项目（yt2bili 主账号）的额度已经没有任何影响。
+pixiv_upload:
+  daily_limit: 8
+
+# ── 通用 ────────────────────────────────────────────────────────────
+state:
+  db: "F:\\yt2bili\\state.db"
+workdir: "F:\\yt2bili\\work"
+logdir: "F:\\yt2bili\\logs"
+
+# ── 运行时 ──────────────────────────────────────────────────────────
+# 打包成 exe 后，本地化依赖（torch）不在进程内，会自动转交给带 torch 的
+# Python 环境执行。这里可以手动指定，留空则自动探测。
+runtime:
+  python_home: ""

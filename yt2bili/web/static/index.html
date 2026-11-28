@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yt2bili 控制台</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📮</text></svg>">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo">📮</span>
+    <div>
+      <h1>yt2bili 控制台</h1>
+      <p class="sub">YouTube → 本地化 → B站投稿 → 清理</p>
+    </div>
+  </div>
+  <div class="stat-row" id="statRow"></div>
+  <div class="cfg-bar">
+    <span class="cfg-state" id="cfgSaveState">配置加载中…</span>
+    <button class="btn" data-act="cfg-save">💾 保存配置</button>
+    <button class="link" data-act="cfg-diff" id="cfgDiffBtn" hidden>查看改动</button>
+  </div>
+</header>
+<div class="cfg-diff" id="cfgDiff" hidden></div>
+
+<main>
+  <!-- 守护进程 -->
+  <section class="card">
+    <h2>守护进程（24 小时无人值守） <span class="live-dot" id="daemonDot" style="display:none"></span></h2>
+    <div class="daemon-row">
+      <div class="daemon-info" id="daemonInfo">读取中…</div>
+      <div class="daemon-btns">
+        <button class="btn" data-act="daemon-start">▶ 启动</button>
+        <button class="btn" id="btnPause" data-act="daemon-pause">⏸ 暂停</button>
+        <button class="btn" data-act="daemon-stop">■ 停止</button>
+        <button class="btn" data-act="daemon-once">⚡ 立即跑一轮</button>
+        <button class="btn danger" data-act="daemon-stop-all">⏹ 全部停止</button>
+        <button class="btn ok" data-act="daemon-start-all">▶ 全部启动</button>
+      </div>
+    </div>
+    <p class="hint">守护进程每轮自动：体检 → 发现（频道/关键词热点）→ 处理 → 投稿 → 清理。
+      计划任务 <code>yt2bili-daemon</code> 负责开机拉起，<code>yt2bili-watchdog</code> 每 5 分钟检查心跳。<br>
+      「暂停」不等于「停止」：进程还在，只是不再接新活；正在处理的那条会做完，队列原地等你点「恢复」。<br>
+      <b>「全部停止」</b>会连代理和计划任务一起停（不然 5 分钟后它自己又起来了）；
+      Web 控制台保留，方便你随时点「全部启动」恢复。</p>
+  </section>
+
+  <!-- 实时进度 -->
+  <section class="card" id="progressCard" hidden>
+    <h2>实时进度 <span class="live-dot" id="liveDot"></span></h2>
+    <div id="progressList" class="progress-list"></div>
+  </section>
+
+  <!-- 智能采集 -->
+  <section class="card">
+    <h2>智能采集（自然语言）</h2>
+    <textarea id="smartText" rows="3" placeholder="用一句话描述你想要什么视频，例如：10天内的所有播放量超过1K的高达相关视频，上限20个"></textarea>
+    <div class="actions">
+      <button class="btn" data-act="smart-preview">🔍 解析并预览</button>
+      <button class="btn primary" data-act="smart-confirm">✅ 确认采集（加进队列）</button>
+    </div>
+    <div id="smartOut" class="out"></div>
+    <p class="hint">时间窗、播放量、数量上限会从你的话里自动解析；主题会翻译成英文去检索
+      （YouTube 英文结果更准）。确认后视频进入队列，<code>yt2bili run</code> 或守护进程会自动处理。</p>
+  </section>
+
+  <!-- 快捷操作 -->
+  <section class="card">
+    <h2>快捷操作</h2>
+    <div class="actions">
+      <button class="btn primary" data-act="run">▶ 立即运行一轮</button>
+      <button class="btn" data-act="discover">🔍 只发现新视频</button>
+      <button class="btn" data-act="clean">🧹 清理本地文件</button>
+      <button class="btn" data-act="sweep">📡 扫描可用节点</button>
+      <button class="btn" data-act="login">📱 B站扫码登录</button>
+    </div>
+    <div class="inline-form">
+      <input type="text" id="processUrl" placeholder="直接处理一个 YouTube 链接，例如 https://www.youtube.com/watch?v=...">
+      <label class="checkbox inline-check"><input id="processNoUpload" type="checkbox"> 仅本地处理</label>
+      <button class="btn" data-act="process-url">处理</button>
+    </div>
+    <p class="hint">「仅本地处理」= 跑完整的下载/转码/转写/翻译/字幕流程，但<b>不投稿到 B 站</b>，本地文件也保留。适合先看效果。</p>
+    <div id="actionOut" class="out"></div>
+  </section>
+
+  <!-- 扫码登录 -->
+  <section class="card hidden" id="loginCard">
+    <h2>B站扫码登录 <button class="link" data-act="login-close">关闭</button></h2>
+    <div class="login-wrap">
+      <div id="qrBox" class="qr"></div>
+      <div class="login-side">
+        <p id="qrState" class="qr-state">正在获取二维码…</p>
+        <p class="hint">用 B 站 App 扫描二维码，然后在 App 上点「确认登录」。</p>
+        <a id="qrLink" class="hint link" href="#" target="_blank" rel="noreferrer">在浏览器里打开扫码链接</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 频道订阅 -->
+  <section class="card">
+    <h2>订阅频道 <button class="link" data-act="ch-add">+ 添加频道</button></h2>
+    <div id="channels" class="channels"></div>
+    <p class="hint">频道 id 支持三种写法：<code>@handle</code>、<code>UC 开头的 24 位频道 ID</code>、完整频道主页 URL。</p>
+  </section>
+
+  <!-- 补档 -->
+  <section class="card">
+    <h2>补档内容</h2>
+    <div class="counts" id="backfillStat">统计中…</div>
+    <div class="actions">
+      <button class="btn" data-act="backfill" data-scope="failed">↩ 补投失败的</button>
+      <button class="btn" data-act="backfill" data-scope="pending">📋 补投排队中的</button>
+      <button class="btn" data-act="backfill" data-scope="stuck">🧩 补投卡住的</button>
+      <button class="btn primary" data-act="backfill" data-scope="all">▶ 全部补档</button>
+    </div>
+    <p class="hint">补档把<b>没投出去的</b>重新走一遍：无视栏目配额，但照样遵守 B 站限频。
+      「卡住的」里如果是<b>投稿状态待确认</b>（uploading），只做对账不重投 ——
+      那种可能 B 站已经收下了，重投就是重复投稿。</p>
+  </section>
+
+  <!-- 规避规则 -->
+  <section class="card">
+    <h2>规避规则（创作者 / 特别话题）</h2>
+    <div class="grid">
+      <label class="wide">语言白名单（只搬这些语言）<input id="fltLangs" type="text" placeholder="en,ja（留空 = 不限制）"></label>
+      <label class="checkbox"><input id="fltBlockOfficial" type="checkbox"> 排除官方频道 / 官方物料（版权投诉防护）</label>
+      <label class="wide">附加官方频道名单（逗号分隔）<input id="fltOfficial" type="text" placeholder="UC 开头的频道 ID、@handle、或频道名字"></label>
+      <label class="wide">黑名单频道 / 创作者（逗号分隔）<input id="fltChannels" type="text" placeholder="UC 开头的频道 ID、@handle、或频道名字"></label>
+      <label class="wide">创作者名字关键字（逗号分隔）<input id="fltCreators" type="text" placeholder="例如：某个营销号"></label>
+      <label class="wide">标题话题关键字（逗号分隔）<input id="fltTopics" type="text" placeholder="例如：sponsored, 广告"></label>
+      <label class="wide">简介话题关键字（逗号分隔）<input id="fltDescs" type="text" placeholder="例如：affiliate link"></label>
+      <label class="wide">正则规则（逗号分隔）<input id="fltPatterns" type="text" placeholder="例如：patreon|赞助"></label>
+    </div>
+    <p class="hint">命中的视频在<b>发现阶段</b>就进不来；队列里早就躺着的、手动贴链接的，也会在下载之前被拦一道。
+      匹配忽略大小写，全角半角一样算。手动处理时加 <code>--force</code> 可以强过规则。<br>
+      <b>语言白名单</b>只按<b>标题</b>判断：中文标题挡掉；日文靠假名识别（只看汉字会把日文误伤）。
+      「其他」（纯符号、夹带一两个汉字的英文标题）一律放行。<br>
+      <b>官方频道排除</b>用内置名单按频道 ID / @handle / 频道名精确匹配（零误伤），
+      再叠一层「品牌词 + 官方标志词」和「标题是官方预告片/PV」。
+      这一条<b>不受 --force 影响</b>——官方内容被版权投诉会连累账号。
+      想再加官方号，填上面的「附加官方频道名单」。</p>
+  </section>
+
+  <!-- 标题汉化 / 智能简介 / 智能标签 -->
+  <section class="card">
+    <h2>标题汉化 / 简介 / 标签</h2>
+    <div class="grid">
+      <label class="checkbox"><input id="mdEnabled" type="checkbox"> 启用（投稿前自动汉化标题、生成简介和标签）</label>
+      <label class="checkbox"><input id="mdTitle" type="checkbox"> 汉化标题</label>
+      <label class="checkbox"><input id="mdDesc" type="checkbox"> 智能简介（拿中文字幕当素材）</label>
+      <label class="checkbox"><input id="mdTags" type="checkbox"> 智能标签</label>
+      <label>推荐标签个数<input id="mdTagCount" type="number" min="1" max="10" step="1" placeholder="8"></label>
+      <label>简介最长字数<input id="mdMaxDesc" type="number" min="80" step="10" placeholder="500"></label>
+      <label class="checkbox"><input id="mdLocalFallback" type="checkbox"> 没有 LLM 时用本地模型直译标题</label>
+      <label class="checkbox"><input id="upKeepStatic" type="checkbox"> 智能标签与固定标签合并（B 站最多 10 个）</label>
+    </div>
+    <p class="hint">简介和标签都需要 LLM（标签靠中文标题 + 字幕 + 频道名推荐），没有 LLM 时标题可退回本地 MarianMT 直译。
+      模板变量：<code>{title}</code> 优先取中文标题、<code>{title_orig}</code> 原标题、<code>{summary}</code> 智能简介。</p>
+  </section>
+
+  <!-- 合集 -->
+  <section class="card">
+    <h2>合集（自动归档） <button class="link" data-act="col-add">+ 添加规则</button></h2>
+    <div class="grid">
+      <label class="checkbox"><input id="colEnabled" type="checkbox"> 启用（投稿后按内容自动归类）</label>
+      <label class="checkbox"><input id="colAutoCreate" type="checkbox"> 合集不存在就自动建</label>
+      <label class="checkbox"><input id="colMatchDesc" type="checkbox"> 简介也参与匹配</label>
+    </div>
+    <div id="colRules" class="channels"></div>
+    <p class="hint">第一条命中的规则生效，所以具体主题写在前面、「热点」这类兜底写在后面。
+      匹配依据是中文标题 + 智能标签 + 来源（来源填「关键词」= 关键词源抓来的热点）。</p>
+  </section>
+
+  <!-- 投稿设置 -->
+  <section class="card">
+    <h2>投稿设置</h2>
+    <div class="grid">
+      <label class="checkbox"><input id="upEnabled" type="checkbox"> 启用投稿（关掉只处理不投稿）</label>
+      <label class="checkbox"><input id="upCloseDanmaku" type="checkbox"> 关闭弹幕</label>
+      <label class="checkbox"><input id="upCloseReply" type="checkbox"> 关闭评论</label>
+      <label class="checkbox"><input id="upSubSign" type="checkbox"> 字幕署名</label>
+      <label>分区 ID<select id="upTid"></select></label>
+      <label>字幕语言<select id="upLan">
+        <option value="zh">zh（简体）</option>
+        <option value="zh-Hant">zh-Hant（繁体）</option>
+        <option value="zh-TW">zh-TW（繁体）</option>
+        <option value="en">en（英语）</option>
+      </select></label>
+      <label>版权类型<select id="upCopyright">
+        <option value="1">1 自制</option>
+        <option value="2">2 转载</option>
+      </select></label>
+      <label>来源标注<input id="upSource" type="text" placeholder="转载自 YouTube"></label>
+      <label>封面比例<input id="upCoverRatio" type="text" placeholder="16:10"></label>
+      <label>封面抽帧秒数<input id="upCoverSecond" type="number" min="0" placeholder="3"></label>
+      <label>上传重试次数<input id="upRetries" type="number" min="1" placeholder="3"></label>
+      <label class="wide">标签（逗号分隔）<input id="upTags" type="text" placeholder="科技,科普,搬运"></label>
+      <label class="wide">标题模板<input id="upTitle" type="text" placeholder="{title}"></label>
+      <label class="wide">简介模板<textarea id="upDesc" rows="3"></textarea></label>
+      <label class="wide">动态文案（发稿时同步发动态）<textarea id="upDynamic" rows="2" placeholder="留空则不发动态"></textarea></label>
+    </div>
+  </section>
+
+  <!-- 栏目设置 -->
+  <section class="card" id="sectionsCard">
+    <h2>栏目设置 <button class="link" data-act="sec-add">+ 添加栏目</button></h2>
+    <div class="grid">
+      <label class="checkbox"><input id="secEnabled" type="checkbox"> 启用栏目投递</label>
+      <label>每轮每栏目入队几条<input id="secPerRound" type="number" min="1" step="1"></label>
+      <label>每轮查几个查询词<input id="secQueriesPerPass" type="number" min="1" step="1"></label>
+      <label>发现间隔（分钟）<input id="secDiscoveryInterval" type="number" min="0" step="1"></label>
+      <label>队列上限（每栏目）<input id="secBacklog" type="number" min="1" step="1"></label>
+      <label>候选保质期（天）<input id="secCandidateAge" type="number" min="0" step="1"></label>
+    </div>
+    <div id="secRules" class="sec-rules"></div>
+    <p class="hint">栏目之间<b>轮流取片</b>，同一栏目里按播放量从高到低投。
+      「排除的官方频道」在发现阶段就挡掉（游戏 PV、版本公告那种不要）；UP 主不会被误伤。
+      每天零点重置各栏目的配额。</p>
+  </section>
+
+  <!-- 今日投递 -->
+  <section class="card">
+    <h2>今日投递</h2>
+    <div id="todayBox" class="counts">读取中…</div>
+    <div id="sectionBox" class="counts"></div>
+    <div class="table-wrap" id="todayTableWrap" hidden>
+      <table id="todayTable">
+        <thead><tr><th>时间</th><th>栏目</th><th>标题</th><th>频道</th><th>稿件</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="hint">栏目之间轮流取片，同一栏目里按播放量从高到低投。各栏目配额用满就自动停投，次日零点恢复。</p>
+  </section>
+
+  <!-- 通知与限频 -->
+  <section class="card">
+    <h2>通知与限频</h2>
+    <div class="grid">
+      <label class="checkbox"><input id="ntEnabled" type="checkbox"> 启用通知（Webhook 播报投稿结果）</label>
+      <label class="checkbox"><input id="ntAutoQr" type="checkbox"> 登录失效时弹二维码等待（无人值守别开）</label>
+      <label>通知格式<select id="ntPreset">
+        <option value="raw">raw（通用 JSON）</option>
+        <option value="wecom">wecom（企业微信群机器人）</option>
+        <option value="dingtalk">dingtalk（钉钉群机器人）</option>
+        <option value="telegram">telegram（Telegram Bot）</option>
+      </select></label>
+      <label>Telegram chat_id<input id="ntChatId" type="text" placeholder="只有 telegram 才需要"></label>
+      <label>每日投稿上限<input id="ntDailyLimit" type="number" min="0" placeholder="0 = 不限"></label>
+      <label>滚动 24 小时上限<input id="ntRoll24" type="number" min="0" placeholder="0 = 不限"></label>
+      <label>自动每日额度<input id="ntAutoDaily" type="number" min="0" placeholder="0 = 不限；剩下的留给人工"></label>
+      <label>最小间隔（分钟）<input id="ntMinInterval" type="number" min="0" placeholder="0 = 不限"></label>
+      <label class="wide">Webhook 地址<input id="ntWebhook" type="text" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."></label>
+      <label class="wide">投稿时段<input id="ntHours" type="text" placeholder="09:00-23:00，多段用逗号隔；留空 = 不限"></label>
+      <label class="wide">运作时段（整条流水线）<input id="dmActiveHours" type="text" placeholder="03:00-06:00，多段用逗号隔；留空 = 全天"></label>
+      <label class="wide">关心的事件<input id="ntEvents" type="text" placeholder="publish_ok,publish_fail,skip,login_fail"></label>
+    </div>
+    <p class="hint" id="ntHint">限频和择时是为了躲 B 站的投稿频控：任意一条不满足，这轮就不投，队列原地留着下轮再试。</p>
+    <p class="hint"><b>「投稿时段」只挡最后那一步</b>（不在窗口内就不投稿）；
+      <b>「运作时段」挡的是整条流水线</b> —— 不在窗口内就整轮直接跳过，
+      不发现、不下载、不转码、不投稿，队列原地不动待命中。
+      两者只设一个也行：只设「运作时段」的话，投稿自然落在那个窗口里。</p>
+    <p><button class="btn" data-act="notify-test">🔔 发一条测试通知</button></p>
+  </section>
+
+  <!-- 本地化设置 -->
+  <section class="card">
+    <h2>本地化</h2>
+    <div class="grid">
+      <label>源语言<input id="locLang" type="text" placeholder="en"></label>
+      <label>翻译模式<select id="locMode">
+        <option value="translate">translate（LLM 直接翻译）</option>
+        <option value="refine">refine（本地先译，LLM 润色）</option>
+      </select></label>
+      <label class="wide">LLM API Key<input id="locKey" type="password" placeholder="留空 = 走本地 MarianMT"></label>
+      <label class="wide">LLM Base URL<input id="locBase" type="text"></label>
+      <label>LLM 模型<input id="locModel" type="text"></label>
+      <label class="checkbox"><input id="locEnabled" type="checkbox"> 启用 LLM</label>
+    </div>
+  </section>
+
+  <!-- 处理进度 -->
+  <section class="card">
+    <h2>处理进度 <button class="link" data-act="refresh">刷新</button></h2>
+    <div id="counts" class="counts"></div>
+    <div class="table-wrap">
+      <table id="videos">
+        <thead><tr><th>标题</th><th>状态</th><th>字幕</th><th>翻译链路</th><th>BVID</th><th>更新时间</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 投稿记录 -->
+  <section class="card">
+    <h2>投稿记录</h2>
+    <div class="table-wrap">
+      <table id="manifest">
+        <thead><tr><th>标题</th><th>BVID</th><th>链接</th><th>字幕</th><th>时间</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section class="card">
+    <h2>运行日志 <button class="link" data-act="logs">刷新</button></h2>
+    <pre id="logs" class="logs"></pre>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

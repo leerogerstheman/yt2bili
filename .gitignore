@@ -1,0 +1,27 @@
+# ---- 运行时数据 / 机器相关（绝不入库）----
+config.yaml
+config.yaml.*
+credentials*.json
+*.session
+state.db
+state.db.*
+published*.jsonl
+published*.jsonl.*
+subtitles/
+logs/
+work/
+proxy/
+dist/
+build/
+
+# ---- Python ----
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# ---- 杂项 ----
+*.bak
+1
+pip.ini
+NOTICE-*
